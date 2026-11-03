@@ -363,7 +363,14 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
     liste.push({ t: Number(r.t) * 1000, prix: Number(r.prix), financement: r.financement, oi: Number(r.oi) });
     parBase.set(r.base, liste);
   }
-  const btc = new Map((parBase.get(MARCHE) ?? []).map((s) => [s.t, s.prix]));
+  // Prix de BTC le plus proche, à 2 h près : un relevé de BTC manqué ne doit pas
+  // effacer le rendement net de tout un token
+  const serieBtc = parBase.get(MARCHE) ?? [];
+  const btcA = (t: number): number | null => {
+    let meilleur: { t: number; prix: number } | null = null;
+    for (const b of serieBtc) if (!meilleur || Math.abs(b.t - t) < Math.abs(meilleur.t - t)) meilleur = b;
+    return meilleur && Math.abs(meilleur.t - t) <= 2 * 3600e3 ? meilleur.prix : null;
+  };
 
   // Médianes par horizon : toutes, puis séparées par flottant (< 20 % ou non)
   type Stat = { brut: number[]; net: number[] };
@@ -380,15 +387,19 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
     // Un premier relevé plus de 6 h après le lancement manque le départ :
     // le rendement part du premier prix connu, pas du prix de lancement
     const partiel = p0.t - t0 > 6 * 3600e3;
-    const btc0 = btc.get(p0.t);
+    const btc0 = btcA(p0.t);
     const mesure = (s: { t: number; prix: number }) => {
       const brut = s.prix / p0.prix - 1;
-      const b = btc.get(s.t);
+      const b = btcA(s.t);
       return { brut, net: btc0 && b ? (1 + brut) / (b / btc0) - 1 : null };
     };
     const r = HORIZONS.map((j) => {
-      const s = serie.find((x) => x.t >= t0 + j * 86400e3);
-      return s ? mesure(s) : null;
+      const cible = t0 + j * 86400e3;
+      const s = serie.find((x) => x.t >= cible);
+      // Le relevé n'existait pas encore à cet horizon : le premier prix connu
+      // n'est pas le prix de J+j
+      if (!s || s.t - cible > 6 * 3600e3) return null;
+      return mesure(s);
     });
     const dernier = serie[serie.length - 1];
     const depuis = mesure(dernier);

@@ -25,4 +25,5 @@ INSERT INTO __DB__.cex_exclus (base, raison) VALUES
     ('UVXYB', 'ETF Binance bStocks'),
     ('TAIYOYUDEN', 'action japonaise'), ('FASTRETAILING', 'action japonaise'),
     ('IBKR', 'action'), ('VLO', 'action'),
-    ('BMNU', 'ETF'), ('BWET', 'ETF'), ('URNM', 'ETF');
+    ('BMNU', 'ETF'), ('BWET', 'ETF'), ('URNM', 'ETF'),
+    ('EWZS', 'ETF'), ('XLI', 'ETF');
