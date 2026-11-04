@@ -292,6 +292,44 @@ export async function releverSuivi(ch: ClickHouseClient, maintenant: number): Pr
   );
 }
 
+// Vente à découvert simulée depuis l'ouverture du premier perp. Paramètres dans
+// .env ; les valeurs par défaut sont celles discutées : stop à +30 %, sortie à
+// J+7, 0,6 % de frais et d'écart sur l'aller-retour.
+const SIMU_STOP = Number(process.env.SIMU_STOP ?? 0.3);
+const SIMU_JOURS = Number(process.env.SIMU_JOURS ?? 7);
+const SIMU_FRAIS = Number(process.env.SIMU_FRAIS ?? 0.006);
+
+interface Simulation {
+  resultat: number; // rendement net du vendeur
+  issue: "stop" | "échéance" | "en cours";
+  financement: number; // part du financement dans le résultat
+}
+
+// La sortie se fait au prix du relevé qui franchit le stop, pas au niveau du
+// stop : avec un relevé par heure, le prix a pu le dépasser, et c'est ce qu'un
+// ordre stop au marché aurait réellement obtenu. Le financement relevé est
+// supposé facturé toutes les 8 h, la période la plus courante : le vendeur le
+// reçoit quand il est positif et le paie quand il est négatif.
+function simulerShort(
+  serie: { t: number; prix: number; financement: number | null }[],
+  entree: { t: number; prix: number },
+): Simulation {
+  const fin = entree.t + SIMU_JOURS * 86400e3;
+  let financement = 0;
+  let precedent = entree;
+  for (const x of serie) {
+    if (x.t <= entree.t) continue;
+    const heures = (x.t - precedent.t) / 3600e3;
+    financement += (Number(x.financement) || 0) * (heures / 8);
+    precedent = x;
+    const variation = x.prix / entree.prix - 1;
+    if (variation >= SIMU_STOP) return { resultat: -variation + financement - SIMU_FRAIS, issue: "stop", financement };
+    if (x.t >= fin) return { resultat: -variation + financement - SIMU_FRAIS, issue: "échéance", financement };
+  }
+  const variation = precedent.prix / entree.prix - 1;
+  return { resultat: -variation + financement - SIMU_FRAIS, issue: "en cours", financement };
+}
+
 const pct = (x: number | null) => (x === null ? "—" : `${x >= 0 ? "+" : ""}${(x * 100).toFixed(0)} %`);
 const mediane = (xs: number[]) => {
   if (xs.length === 0) return null;
@@ -393,6 +431,7 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
     Object.fromEntries(HORIZONS.map((j) => [j, { brut: [], net: [] }])) as Record<number, Stat>;
   const stats = { tous: nouvelle(), faible: nouvelle(), large: nouvelle(), perp: nouvelle() };
   const lignes: string[] = [];
+  const simulations: (Simulation & { base: string })[] = [];
 
   for (const e of evenements) {
     const serie = parBase.get(e.base);
@@ -450,6 +489,8 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
     // Le départ du perp n'a pas besoin du départ du token : un token suivi en
     // retard peut avoir ouvert son perp sous le relevé
     HORIZONS.forEach((j, i) => dePerp[i] !== null && stats.perp[j].brut.push(dePerp[i]!));
+    const simu = perpConnu ? simulerShort(serie, entree!) : null;
+    if (simu) simulations.push({ base: e.base, ...simu });
     const fmt = (x: { brut: number; net: number | null } | null) =>
       x ? `${pct(x.brut)}${x.net === null ? "" : ` (${pct(x.net)})`}` : "—";
     lignes.push(
@@ -465,6 +506,10 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
             `, entrée à ${pct(entree!.prix / p0.prix - 1)} du départ : ` +
             `${HORIZONS.map((j, i) => `J+${j} ${pct(dePerp[i])}`).join("  ")}` +
             `  depuis ${pct(dernier.prix / entree!.prix - 1)}`
+          : "") +
+        (simu
+          ? `\n      short simulé : ${pct(simu.resultat)} net (${simu.issue}` +
+            `, dont financement ${(simu.financement * 100).toFixed(1)} %)`
           : tPerp === undefined
             ? "\n      pas de perp : vente à découvert impossible"
             : "") +
@@ -491,5 +536,26 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
   resume("flottant < 20 %", stats.faible);
   resume("flottant ≥ 20 %", stats.large);
   resume("dès le 1er perp", stats.perp);
+
+  const closes = simulations.filter((x) => x.issue !== "en cours");
+  if (simulations.length) {
+    const moyenne = closes.length ? closes.reduce((t, x) => t + x.resultat, 0) / closes.length : null;
+    const gagnants = closes.filter((x) => x.resultat > 0).length;
+    console.log(
+      `\nShort simulé dès le 1er perp (stop +${Math.round(SIMU_STOP * 100)} %, sortie J+${SIMU_JOURS}, ` +
+        `frais ${(SIMU_FRAIS * 100).toFixed(1)} %) :`,
+    );
+    console.log(
+      closes.length
+        ? `  ${closes.length} clos : moyenne ${pct(moyenne)}, médiane ${pct(mediane(closes.map((x) => x.resultat)))}, ` +
+            `${gagnants} gagnants, ${closes.filter((x) => x.issue === "stop").length} stoppés, ` +
+            `pire ${pct(Math.min(...closes.map((x) => x.resultat)))}`
+        : "  aucun trade clos",
+    );
+    const enCours = simulations.filter((x) => x.issue === "en cours");
+    if (enCours.length) {
+      console.log(`  ${enCours.length} en cours : ${enCours.map((x) => `${x.base} ${pct(x.resultat)}`).join(", ")}`);
+    }
+  }
   for (const l of lignes) console.log(l);
 }

@@ -379,6 +379,11 @@ npm run listings -- --rapport 15  # événements par jour sur 15 jours, et leur 
 - **Rendement atteignable** : le suivi mesure aussi le rendement depuis
   l'ouverture du premier perp, seul moment où une vente à découvert devient
   possible, et le niveau du prix à cet instant par rapport au départ.
+- **Short simulé** : pour chaque token, une vente à découvert ouverte au premier
+  relevé après l'ouverture du premier perp, sortie au stop (`SIMU_STOP`, +30 %)
+  ou à J+7 (`SIMU_JOURS`), nette du financement relevé (supposé facturé toutes les
+  8 h) et de `SIMU_FRAIS` (0,6 %). Le stop sort au prix du relevé qui le franchit,
+  pas à son niveau. Résumé : moyenne, médiane, gagnants, stoppés, pire trade.
 - **Sortie de pré-marché** : un token né en pré-marché qui arrive en spot. Les
   hyperps d'Hyperliquid sont repérés par heuristique (×3 maximum, marge isolée
   seule) : à confirmer sur un cas réel.
