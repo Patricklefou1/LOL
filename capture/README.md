@@ -373,6 +373,12 @@ npm run listings -- --rapport 15  # événements par jour sur 15 jours, et leur 
 - **Alertes Telegram** (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) : chaque annonce
   nouvelle et chaque événement de rang 1 des 12 dernières heures, une seule fois
   (table `alertes_envoyees`). `npm run listings -- --essai` envoie un message de test.
+- **Alertes de perps** : chaque premier perp d'un token, quelle que soit la
+  bourse, et chaque nouveau perp d'une bourse de rang 1 sur un token qui en avait
+  déjà ailleurs. Les perps supplémentaires de rang 2 ne sont pas alertés.
+- **Rendement atteignable** : le suivi mesure aussi le rendement depuis
+  l'ouverture du premier perp, seul moment où une vente à découvert devient
+  possible, et le niveau du prix à cet instant par rapport au départ.
 - **Sortie de pré-marché** : un token né en pré-marché qui arrive en spot. Les
   hyperps d'Hyperliquid sont repérés par heuristique (×3 maximum, marge isolée
   seule) : à confirmer sur un cas réel.

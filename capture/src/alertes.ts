@@ -1,10 +1,16 @@
 import { ClickHouseClient } from "@clickhouse/client";
 import { Annonce } from "./annonces";
-import { evenementsSql, SOURCES } from "./listings";
+import { evenementsSql, EXCLUSION_TRADFI, SOURCES } from "./listings";
 
-// Alertes Telegram immédiates, en complément du mail du matin : chaque annonce
-// de listing nouvelle, et chaque événement de rang 1 des 12 dernières heures,
-// une seule fois.
+// Alertes Telegram immédiates, en complément du mail du matin, une seule fois
+// chacune, sur les 12 dernières heures :
+//   - chaque annonce de listing nouvelle ;
+//   - chaque événement de rang 1 (lancement, sortie de pré-marché) ;
+//   - chaque premier perp d'un token, quelle que soit la bourse : sans perp,
+//     pas de vente à découvert possible ;
+//   - chaque nouveau perp d'une bourse de rang 1 sur un token qui en avait déjà
+//     ailleurs : l'arrivée de Binance ou de Bybit déplace la liquidité. Les perps
+//     supplémentaires de rang 2 ne sont pas alertés, ils sont quotidiens.
 //
 // .env : TELEGRAM_BOT_TOKEN (créé avec @BotFather) et TELEGRAM_CHAT_ID. Sans
 // eux, rien n'est envoyé ni marqué : la configuration ultérieure n'alertera que
@@ -59,7 +65,8 @@ export async function alerter(ch: ClickHouseClient, annonces: Annonce[]): Promis
       query: `SELECT evenement, base, toString(le) AS quand, par_perp, premarche, bourses_spot, bourses_perp
               FROM (${evenementsSql("now() + INTERVAL 1 DAY")})
               WHERE le >= now() - INTERVAL 12 HOUR
-                AND (hasAny(bourses_spot, [${rang1("spot")}]) OR hasAny(bourses_perp, [${rang1("perp")}]))`,
+                AND (evenement = 'premier perp' OR par_perp
+                     OR hasAny(bourses_spot, [${rang1("spot")}]) OR hasAny(bourses_perp, [${rang1("perp")}]))`,
       query_params: { jours: 1 },
       format: "JSONEachRow",
     })
@@ -72,6 +79,27 @@ export async function alerter(ch: ClickHouseClient, annonces: Annonce[]): Promis
     bourses_spot: string[];
     bourses_perp: string[];
   }>();
+
+  // Premier perp de chaque bourse de rang 1 sur chaque token, ouvert dans les
+  // 12 dernières heures : la référence (initiale) n'est jamais une nouveauté
+  const perps = await (
+    await ch.query({
+      query: `SELECT base, bourse, toString(min(coalesce(date_bourse, ouvert_le))) AS quand,
+                     max(premarche) AS premarche
+              FROM cex_paires FINAL
+              WHERE marche = 'perp' AND initiale = 0 AND ouvert_le IS NOT NULL
+                AND bourse IN [${rang1("perp")}] AND ${EXCLUSION_TRADFI}
+              GROUP BY base, bourse
+              HAVING min(coalesce(date_bourse, ouvert_le)) >= now() - INTERVAL 12 HOUR`,
+      format: "JSONEachRow",
+    })
+  ).json<{ base: string; bourse: string; quand: string; premarche: number }>();
+  // Un perp déjà annoncé comme premier perp du token n'est pas alerté deux fois
+  const dejaCouverts = new Set(
+    evenements
+      .filter((e) => e.evenement === "premier perp" || Number(e.par_perp))
+      .flatMap((e) => e.bourses_perp.map((b) => `${e.base}|${b}`)),
+  );
 
   const messages: { cle: string; texte: string }[] = [
     ...annonces.map((a) => ({
@@ -86,6 +114,15 @@ export async function alerter(ch: ClickHouseClient, annonces: Annonce[]): Promis
         `\n${e.quand.slice(0, 16)} UTC` +
         `\nspot : ${e.bourses_spot.join(", ") || "—"}\nperp : ${e.bourses_perp.join(", ") || "—"}`,
     })),
+    ...perps
+      .filter((p) => !dejaCouverts.has(`${p.base}|${p.bourse}`))
+      .map((p) => ({
+        cle: `perp|${p.base}|${p.bourse}`,
+        texte:
+          `📈 Nouveau perp ${p.bourse} : ${p.base}` +
+          (Number(p.premarche) ? " (pré-marché)" : "") +
+          `\n${p.quand.slice(0, 16)} UTC — le token avait déjà des perps ailleurs`,
+      })),
   ];
 
   const envoyees = await dejaEnvoyees(

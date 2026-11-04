@@ -349,6 +349,21 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
       format: "JSONEachRow",
     })
   ).json<{ base: string; mcap0: number; fdv0: number; circulant0: number; total0: number }>();
+  // Ouverture du premier perp de chaque token : avant elle, aucune vente à
+  // découvert n'est possible. La référence sans date reste inconnue.
+  const perps = await (
+    await ch.query({
+      query: `SELECT base,
+                     toUnixTimestamp(minIf(coalesce(date_bourse, ouvert_le),
+                       marche = 'perp' AND NOT (initiale = 1 AND date_bourse IS NULL))) AS t
+              FROM cex_paires FINAL WHERE base IN {bases:Array(String)}
+              GROUP BY base`,
+      query_params: { bases },
+      format: "JSONEachRow",
+    })
+  ).json<{ base: string; t: number | string | null }>();
+  const perpDe = new Map(perps.filter((p) => Number(p.t) > 0).map((p) => [p.base, Number(p.t) * 1000]));
+
   const tokDe = new Map(
     tokenomics.map((t) => [t.base, { mcap: t.mcap0, fdv: t.fdv0, circulant: t.circulant0, total: t.total0 }]),
   );
@@ -376,7 +391,7 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
   type Stat = { brut: number[]; net: number[] };
   const nouvelle = (): Record<number, Stat> =>
     Object.fromEntries(HORIZONS.map((j) => [j, { brut: [], net: [] }])) as Record<number, Stat>;
-  const stats = { tous: nouvelle(), faible: nouvelle(), large: nouvelle() };
+  const stats = { tous: nouvelle(), faible: nouvelle(), large: nouvelle(), perp: nouvelle() };
   const lignes: string[] = [];
 
   for (const e of evenements) {
@@ -408,6 +423,18 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
     const flottant = flottantDe(e.base);
     const tok = tokDe.get(e.base);
 
+    // Rendement atteignable : à partir du premier prix relevé après l'ouverture
+    // du premier perp, à 6 h près, faute de quoi l'entrée est inconnue
+    const tPerp = perpDe.get(e.base);
+    const entree = tPerp === undefined ? undefined : serie.find((x) => x.t >= tPerp);
+    const perpConnu = tPerp !== undefined && entree !== undefined && entree.t - tPerp <= 6 * 3600e3;
+    const dePerp = HORIZONS.map((j) => {
+      if (!perpConnu) return null;
+      const cible = tPerp! + j * 86400e3;
+      const s = serie.find((x) => x.t >= cible);
+      return !s || s.t - cible > 6 * 3600e3 ? null : s.prix / entree!.prix - 1;
+    });
+
     if (Number(e.rang1) !== 1) continue;
     if (!partiel) {
       const cohortes = [stats.tous, ...(flottant === null ? [] : [flottant < 0.2 ? stats.faible : stats.large])];
@@ -420,6 +447,9 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
         }
       });
     }
+    // Le départ du perp n'a pas besoin du départ du token : un token suivi en
+    // retard peut avoir ouvert son perp sous le relevé
+    HORIZONS.forEach((j, i) => dePerp[i] !== null && stats.perp[j].brut.push(dePerp[i]!));
     const fmt = (x: { brut: number; net: number | null } | null) =>
       x ? `${pct(x.brut)}${x.net === null ? "" : ` (${pct(x.net)})`}` : "—";
     lignes.push(
@@ -430,6 +460,14 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
           : "") +
         (partiel ? "  (départ manqué)" : "") +
         `\n      ${HORIZONS.map((j, i) => `J+${j} ${fmt(r[i])}`).join("  ")}  depuis ${fmt(depuis)}` +
+        (perpConnu
+          ? `\n      dès le 1er perp ${new Date(tPerp!).toISOString().slice(5, 16).replace("T", " ")}` +
+            `, entrée à ${pct(entree!.prix / p0.prix - 1)} du départ : ` +
+            `${HORIZONS.map((j, i) => `J+${j} ${pct(dePerp[i])}`).join("  ")}` +
+            `  depuis ${pct(dernier.prix / entree!.prix - 1)}`
+          : tPerp === undefined
+            ? "\n      pas de perp : vente à découvert impossible"
+            : "") +
         `\n      haut ${pct(haut)}  bas ${pct(bas)}` +
         `  fin. ${dernier.financement === null ? "—" : `${(dernier.financement * 100).toFixed(3)} %`}` +
         (dernier.oi > 0 ? `  OI ${(dernier.oi / 1e6).toFixed(1)} M$` : ""),
@@ -452,5 +490,6 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
   resume("tous", stats.tous);
   resume("flottant < 20 %", stats.faible);
   resume("flottant ≥ 20 %", stats.large);
+  resume("dès le 1er perp", stats.perp);
   for (const l of lignes) console.log(l);
 }
