@@ -76,15 +76,15 @@ export function normaliserBase(brute: string): string {
 // débit) : deux nouvelles tentatives, à 5 puis 15 s
 const PASSAGER = (statut: number) => statut === 403 || statut === 429 || statut >= 500;
 
-async function getJson(url: string): Promise<any> {
+async function getJson(url: string, attentes = [0, 5_000, 15_000], entetes: Record<string, string> = {}): Promise<any> {
   let derniere: Error | null = null;
-  for (const attente of [0, 5_000, 15_000]) {
+  for (const attente of attentes) {
     if (attente) await new Promise((r) => setTimeout(r, attente));
     let reponse: Response;
     try {
       reponse = await fetch(url, {
         // Coinbase refuse les requêtes sans User-Agent
-        headers: { "user-agent": "pumpfun-capture/listings", accept: "application/json" },
+        headers: { "user-agent": "pumpfun-capture/listings", accept: "application/json", ...entetes },
         // 60 s : Coinbase International échouait un relevé sur trois à 30 s
         signal: AbortSignal.timeout(60_000),
       });
@@ -198,7 +198,8 @@ export const SOURCES: Source[] = [
     rang: 1,
     lire: async () => {
       try {
-        const j = await getJson("https://api.international.coinbase.com/api/v1/instruments");
+        // Une seule tentative : en panne, elle ferait perdre 3 min par relevé
+        const j = await getJson("https://api.international.coinbase.com/api/v1/instruments", [0]);
         return (j as any[])
           .filter((i) => i.type === "PERP" && !estTradfi(i.underlying_type))
           .map((i) => ({
@@ -211,26 +212,29 @@ export const SOURCES: Source[] = [
             premarche: false,
           }));
       } catch (err) {
-        // L'API internationale renvoie 502 depuis des semaines : repli sur l'API
-        // Advanced Trade, qui liste les mêmes contrats sous « BTC-PERP-INTX ».
-        // Le suffixe est retiré pour garder les symboles déjà enregistrés.
-        console.error(`[listings] coinbase perp : ${err}, repli sur Advanced Trade`);
+        // L'API internationale renvoie 502 aux serveurs OVH : repli sur la liste
+        // des perps de Coinbase International publiée par CoinGecko. Ses
+        // symboles (« BTC-PERP ») sont ceux déjà enregistrés.
+        console.error(`[listings] coinbase perp : ${err}, repli sur CoinGecko`);
+        const cle = process.env.COINGECKO_API_KEY;
         const j = await getJson(
-          "https://api.coinbase.com/api/v3/brokerage/market/products?product_type=FUTURE&contract_expiry_type=PERPETUAL&product_venue=INTX&limit=1000",
+          "https://api.coingecko.com/api/v3/derivatives/exchanges/coinbase_international_derivatives?include_tickers=all",
+          [0, 5_000, 15_000],
+          cle ? { "x-cg-demo-api-key": cle } : {},
         );
-        const produits = (j.products ?? []) as any[];
+        const tickers = ((j.tickers ?? []) as any[]).filter(
+          (t) => String(t.contract_type ?? "perpetual") === "perpetual" && !estTradfi(t.base),
+        );
         // Une liste vide n'est jamais une réponse valable : on la compte en échec
-        if (produits.length === 0) throw new Error(`Advanced Trade : 0 contrat (réponse : ${JSON.stringify(j).slice(0, 150)})`);
-        return produits
-          .filter((p) => !estTradfi(p.future_product_details?.contract_root_unit_type ?? p.future_product_details?.group_description))
-          .map((p) => ({
-            symbole: String(p.product_id).replace(/-INTX$/, ""),
-            base: p.future_product_details?.contract_root_unit ?? p.base_display_symbol ?? String(p.product_id).split("-")[0],
-            quote: p.quote_currency_id ?? p.quote_display_symbol ?? "USDC",
-            actif: !p.is_disabled && p.status !== "offline" && p.status !== "delisted",
-            dateBourse: null,
-            premarche: false,
-          }));
+        if (tickers.length === 0) throw new Error(`CoinGecko : 0 contrat (réponse : ${JSON.stringify(j).slice(0, 150)})`);
+        return tickers.map((t) => ({
+          symbole: String(t.symbol),
+          base: String(t.base),
+          quote: String(t.target ?? "USDC"),
+          actif: !t.is_stale && !t.is_anomaly,
+          dateBourse: null,
+          premarche: false,
+        }));
       }
     },
   },
