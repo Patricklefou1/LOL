@@ -8,7 +8,9 @@ import { ClickHouseClient } from "@clickhouse/client";
 const VOLUME_MIN = Number(process.env.COINGECKO_VOLUME_MIN ?? 100_000);
 
 function cle(): string | undefined {
-  return process.env.CMC_API_KEY || undefined;
+  // Seuls lettres, chiffres et tirets : un copier-coller ramène parfois des
+  // bordures de tableau ou des espaces, que fetch refuse dans un en-tête
+  return (process.env.CMC_API_KEY ?? "").replace(/[^A-Za-z0-9-]/g, "") || undefined;
 }
 
 interface TokenCmc {
