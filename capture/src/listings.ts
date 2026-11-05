@@ -72,15 +72,31 @@ export function normaliserBase(brute: string): string {
   return ALIAS[base] ?? base;
 }
 
+// 403, 429 et 5xx sont souvent passagers (OKX renvoie 403 quand il limite le
+// débit) : deux nouvelles tentatives, à 5 puis 15 s
+const PASSAGER = (statut: number) => statut === 403 || statut === 429 || statut >= 500;
+
 async function getJson(url: string): Promise<any> {
-  const reponse = await fetch(url, {
-    // Coinbase refuse les requêtes sans User-Agent
-    headers: { "user-agent": "pumpfun-capture/listings", accept: "application/json" },
-    // 60 s : Coinbase International échouait un relevé sur trois à 30 s
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!reponse.ok) throw new Error(`HTTP ${reponse.status} sur ${url}`);
-  return reponse.json();
+  let derniere: Error | null = null;
+  for (const attente of [0, 5_000, 15_000]) {
+    if (attente) await new Promise((r) => setTimeout(r, attente));
+    let reponse: Response;
+    try {
+      reponse = await fetch(url, {
+        // Coinbase refuse les requêtes sans User-Agent
+        headers: { "user-agent": "pumpfun-capture/listings", accept: "application/json" },
+        // 60 s : Coinbase International échouait un relevé sur trois à 30 s
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (err) {
+      derniere = err as Error;
+      continue;
+    }
+    if (reponse.ok) return reponse.json();
+    derniere = new Error(`HTTP ${reponse.status} sur ${url}`);
+    if (!PASSAGER(reponse.status)) break;
+  }
+  throw derniere;
 }
 
 // Hyperliquid n'a qu'un point d'entrée, en POST
@@ -181,18 +197,38 @@ export const SOURCES: Source[] = [
     marche: "perp",
     rang: 1,
     lire: async () => {
-      const j = await getJson("https://api.international.coinbase.com/api/v1/instruments");
-      return (j as any[])
-        .filter((i) => i.type === "PERP" && !estTradfi(i.underlying_type))
-        .map((i) => ({
-          symbole: i.symbol,
-          base: i.base_asset_name,
-          quote: i.quote_asset_name,
-          // PAUSED est fréquent, BTC-PERP compris : le contrat reste coté
-          actif: ["TRADING", "PAUSED", "LIMIT_ONLY", "POST_ONLY", "CANCEL_ONLY"].includes(i.trading_state),
-          dateBourse: null,
-          premarche: false,
-        }));
+      try {
+        const j = await getJson("https://api.international.coinbase.com/api/v1/instruments");
+        return (j as any[])
+          .filter((i) => i.type === "PERP" && !estTradfi(i.underlying_type))
+          .map((i) => ({
+            symbole: i.symbol,
+            base: i.base_asset_name,
+            quote: i.quote_asset_name,
+            // PAUSED est fréquent, BTC-PERP compris : le contrat reste coté
+            actif: ["TRADING", "PAUSED", "LIMIT_ONLY", "POST_ONLY", "CANCEL_ONLY"].includes(i.trading_state),
+            dateBourse: null,
+            premarche: false,
+          }));
+      } catch (err) {
+        // L'API internationale renvoie 502 depuis des semaines : repli sur l'API
+        // Advanced Trade, qui liste les mêmes contrats sous « BTC-PERP-INTX ».
+        // Le suffixe est retiré pour garder les symboles déjà enregistrés.
+        console.error(`[listings] coinbase perp : ${err}, repli sur Advanced Trade`);
+        const j = await getJson(
+          "https://api.coinbase.com/api/v3/brokerage/market/products?product_type=FUTURE&contract_expiry_type=PERPETUAL&limit=1000",
+        );
+        return ((j.products ?? []) as any[])
+          .filter((p) => !estTradfi(p.future_product_details?.contract_root_unit_type ?? p.future_product_details?.group_description))
+          .map((p) => ({
+            symbole: String(p.product_id).replace(/-INTX$/, ""),
+            base: p.future_product_details?.contract_root_unit ?? p.base_display_symbol ?? String(p.product_id).split("-")[0],
+            quote: p.quote_currency_id ?? p.quote_display_symbol ?? "USDC",
+            actif: !p.is_disabled && p.status !== "offline" && p.status !== "delisted",
+            dateBourse: null,
+            premarche: false,
+          }));
+      }
     },
   },
   {
