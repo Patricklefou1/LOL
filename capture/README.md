@@ -330,7 +330,7 @@ deux événements :
 | Nouvelle paire ou nouveau perp d'un ticker déjà coté | | **jamais** |
 
 ```bash
-npm run listings -- --essai       # lit les seize sources, n'écrit rien : à lancer en premier
+npm run listings -- --essai       # lit les quinze sources, n'écrit rien : à lancer en premier
 npm run listings                  # un relevé dans cex_paires
 npm run listings -- --rapport 15  # événements par jour sur 15 jours, et leur liste
 ```

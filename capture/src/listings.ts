@@ -10,7 +10,7 @@ import { sleep } from "./util";
 // KuCoin, Gate et MEXC.
 //
 //   npm run listings                  -- un relevé, écrit dans cex_paires
-//   npm run listings -- --essai       -- lit les seize sources, n'écrit rien
+//   npm run listings -- --essai       -- lit les quinze sources, n'écrit rien
 //   npm run listings -- --rapport 15  -- événements par jour sur 15 jours
 //   npm run listings -- --rapport 15 --sans-detail  -- le tableau seul, sans la liste
 //   npm run listings -- --suivi       -- rendement des lancements à J+1, J+7, J+30
@@ -191,53 +191,10 @@ export const SOURCES: Source[] = [
       }));
     },
   },
-  {
-    // Les perps de Coinbase sont sur sa bourse internationale, pas sur le spot
-    bourse: "coinbase",
-    marche: "perp",
-    rang: 1,
-    lire: async () => {
-      try {
-        // Une seule tentative : en panne, elle ferait perdre 3 min par relevé
-        const j = await getJson("https://api.international.coinbase.com/api/v1/instruments", [0]);
-        return (j as any[])
-          .filter((i) => i.type === "PERP" && !estTradfi(i.underlying_type))
-          .map((i) => ({
-            symbole: i.symbol,
-            base: i.base_asset_name,
-            quote: i.quote_asset_name,
-            // PAUSED est fréquent, BTC-PERP compris : le contrat reste coté
-            actif: ["TRADING", "PAUSED", "LIMIT_ONLY", "POST_ONLY", "CANCEL_ONLY"].includes(i.trading_state),
-            dateBourse: null,
-            premarche: false,
-          }));
-      } catch (err) {
-        // L'API internationale renvoie 502 aux serveurs OVH : repli sur la liste
-        // des perps de Coinbase International publiée par CoinGecko. Ses
-        // symboles (« BTC-PERP ») sont ceux déjà enregistrés.
-        console.error(`[listings] coinbase perp : ${err}, repli sur CoinGecko`);
-        const cle = process.env.COINGECKO_API_KEY;
-        const j = await getJson(
-          "https://api.coingecko.com/api/v3/derivatives/exchanges/coinbase_international_derivatives?include_tickers=all",
-          [0, 5_000, 15_000],
-          cle ? { "x-cg-demo-api-key": cle } : {},
-        );
-        const tickers = ((j.tickers ?? []) as any[]).filter(
-          (t) => String(t.contract_type ?? "perpetual") === "perpetual" && !estTradfi(t.base),
-        );
-        // Une liste vide n'est jamais une réponse valable : on la compte en échec
-        if (tickers.length === 0) throw new Error(`CoinGecko : 0 contrat (réponse : ${JSON.stringify(j).slice(0, 150)})`);
-        return tickers.map((t) => ({
-          symbole: String(t.symbol),
-          base: String(t.base),
-          quote: String(t.target ?? "USDC"),
-          actif: !t.is_stale && !t.is_anomaly,
-          dateBourse: null,
-          premarche: false,
-        }));
-      }
-    },
-  },
+  // Coinbase perps (Coinbase International) retiré le 2026-11-05 : son API
+  // renvoie 502 aux serveurs OVH, Advanced Trade ne publie pas ces contrats
+  // sans compte et CoinGecko ne les liste pas. Les paires déjà relevées restent
+  // en base et comptent toujours pour savoir si un token avait un perp.
   {
     bourse: "okx",
     marche: "spot",
