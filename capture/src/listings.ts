@@ -216,9 +216,12 @@ export const SOURCES: Source[] = [
         // Le suffixe est retiré pour garder les symboles déjà enregistrés.
         console.error(`[listings] coinbase perp : ${err}, repli sur Advanced Trade`);
         const j = await getJson(
-          "https://api.coinbase.com/api/v3/brokerage/market/products?product_type=FUTURE&contract_expiry_type=PERPETUAL&limit=1000",
+          "https://api.coinbase.com/api/v3/brokerage/market/products?product_type=FUTURE&contract_expiry_type=PERPETUAL&product_venue=INTX&limit=1000",
         );
-        return ((j.products ?? []) as any[])
+        const produits = (j.products ?? []) as any[];
+        // Une liste vide n'est jamais une réponse valable : on la compte en échec
+        if (produits.length === 0) throw new Error(`Advanced Trade : 0 contrat (réponse : ${JSON.stringify(j).slice(0, 150)})`);
+        return produits
           .filter((p) => !estTradfi(p.future_product_details?.contract_root_unit_type ?? p.future_product_details?.group_description))
           .map((p) => ({
             symbole: String(p.product_id).replace(/-INTX$/, ""),
