@@ -2,6 +2,7 @@ import { createClient, ClickHouseClient } from "@clickhouse/client";
 import { config } from "./config";
 import { essaiCoingecko, rapportCoingecko, releverCoingecko } from "./coingecko";
 import { rapportSuivi, releverSuivi } from "./suivi";
+import { essaiCmc, rapportCmc, releverCmc } from "./cmc";
 import { essaiAnnonces, rapportAnnonces, releverAnnonces } from "./annonces";
 import { alerter, essaiTelegram } from "./alertes";
 import { sleep } from "./util";
@@ -803,7 +804,7 @@ Sur les bourses de rang 2 seulement (${noms.length}) : ${noms.join(", ")}`);
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  if (args.includes("--essai")) return essai().then(essaiCoingecko).then(essaiAnnonces).then(essaiTelegram);
+  if (args.includes("--essai")) return essai().then(essaiCoingecko).then(essaiCmc).then(essaiAnnonces).then(essaiTelegram);
 
   const ch = createClient({
     url: config.clickhouse.url,
@@ -819,12 +820,14 @@ async function main(): Promise<void> {
     const jours = Number(args[iRapport + 1] ?? 15) || 15;
     await rapport(ch, jours, !args.includes("--sans-detail"));
     await rapportCoingecko(ch, jours, !args.includes("--sans-detail"));
+    await rapportCmc(ch, jours, !args.includes("--sans-detail"));
     if (!args.includes("--sans-detail")) await rapportAnnonces(ch, jours);
   } else {
     // Même horodatage pour toutes les sources : un relevé est un instant
     const maintenant = Date.now();
     for (const source of SOURCES) await releverSource(ch, source, maintenant);
     await releverCoingecko(ch, maintenant);
+    await releverCmc(ch, maintenant);
     // Après les sources : un lancement détecté à ce relevé est suivi dès maintenant
     await releverSuivi(ch, maintenant);
     const annonces = await releverAnnonces(ch, maintenant);
