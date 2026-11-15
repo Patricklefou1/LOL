@@ -147,7 +147,7 @@ export async function essaiTelegram(): Promise<void> {
     return;
   }
   try {
-    await envoyerTelegram("✅ Relevé des listings : test de l'alerte Telegram");
+    await envoyerTelegram("✅ Listing token : test de l'alerte Telegram");
     console.log("telegram       message de test envoyé");
   } catch (err) {
     console.log(`telegram       ÉCHEC : ${err}`);

@@ -316,7 +316,7 @@ Toujours joindre sur `est_sol = 1` dans une étude de prix ou de réserves.
 
 ### `npm run listings` — lancements et premiers perps sur les bourses centralisées
 
-Relève chaque heure (`pumpfun-listings.timer`) les paires spot **et** les contrats
+Relève chaque heure (`listing-token.timer`) les paires spot **et** les contrats
 perpétuels de Binance, Coinbase, OKX, Bybit, Hyperliquid, KuCoin, Gate et MEXC,
 soit seize sources. Le rang 1 regroupe le spot et les perps de Binance, Coinbase,
 OKX et Bybit, plus les perps Hyperliquid ; le rang 2, KuCoin, Gate, MEXC et le spot

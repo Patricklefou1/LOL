@@ -1,5 +1,5 @@
 [Unit]
-Description=Envoi du recap des listings chaque matin
+Description=Listing token : recap chaque matin a 07:00 (Paris)
 
 [Timer]
 # 07h00 heure de Paris, ete comme hiver. Le releve de hh:40 a deja couvert

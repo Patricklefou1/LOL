@@ -1,5 +1,5 @@
 [Unit]
-Description=Releve horaire des cotations sur les bourses centralisees
+Description=Listing token : releve toutes les heures a hh:40
 
 [Timer]
 OnCalendar=*-*-* *:40:00

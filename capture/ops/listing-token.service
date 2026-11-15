@@ -1,5 +1,5 @@
 [Unit]
-Description=Releve des cotations sur six bourses centralisees (Binance, Coinbase, OKX, Bybit, KuCoin, Gate)
+Description=Listing token : releve horaire des cotations (bourses centralisees, CoinGecko, CoinMarketCap, annonces)
 After=clickhouse-server.service network-online.target
 Requires=clickhouse-server.service
 Wants=network-online.target
@@ -7,7 +7,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 User=pumpfun
-WorkingDirectory=/opt/pumpfun/LOL/capture
+WorkingDirectory=/opt/pumpfun/listings/capture
 ExecStart=/usr/bin/env node dist/listings.js
 Nice=10
 IOSchedulingClass=idle

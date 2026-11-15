@@ -46,7 +46,11 @@ protocole. Sans ce garde-fou, le passage du 16/08 avait déclaré v2 « TUÉ » 
 un seul token — la statistique « sans top 3 » valant mécaniquement 0 quand on
 retire les trois meilleurs d'un échantillon qui en compte un.
 
-## `pumpfun-listings` — toutes les heures à hh:40
+## `listing-token` — toutes les heures à hh:40
+
+Projet distinct de la capture pump.fun : ses unités ne portent pas le préfixe
+`pumpfun-` pour qu'un arrêt groupé des services pump.fun ou de trading ne
+l'emporte pas. Ne jamais l'inclure dans un `systemctl disable pumpfun-*`.
 
 Relevé des paires spot et des perps de huit bourses (`src/listings.ts`, voir le
 README du module). Seize requêtes publiques par heure, sans clé d'API.
@@ -54,7 +58,7 @@ Avant d'activer le timer, `npm run listings -- --essai` vérifie que le VPS join
 les quinze sources : certaines bloquent des plages d'IP de centres de données.
 
 ```bash
-sudo systemctl enable --now pumpfun-listings.timer
+sudo systemctl enable --now listing-token.timer
 ```
 
 ## `recap-listings.sh` — chaque matin à 07h00, heure de Paris
@@ -67,11 +71,10 @@ alors datées en retard.
 Envoi par `msmtp` (`sudo apt install msmtp`), configuré uniquement par `../.env` :
 `MAIL_TO`, `SMTP_USER`, `SMTP_PASSWORD`, et en option `SMTP_HOST`, `SMTP_PORT`.
 Pour Gmail, `SMTP_PASSWORD` est un **mot de passe d'application**. Test immédiat :
-`sudo -u pumpfun /opt/pumpfun/bin/recap-listings.sh`.
+`sudo -u pumpfun /opt/pumpfun/listings/capture/ops/recap-listings.sh`.
 
 ```bash
-sudo ln -sf /opt/pumpfun/LOL/capture/ops/recap-listings.sh /opt/pumpfun/bin/
-sudo systemctl enable --now pumpfun-recap-listings.timer
+sudo systemctl enable --now listing-token-recap.timer
 ```
 
 ## Installation

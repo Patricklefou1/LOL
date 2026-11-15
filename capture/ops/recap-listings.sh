@@ -44,7 +44,7 @@ QUINZE=$(node dist/listings.js --rapport 15 --sans-detail 2>&1) || echec "rappor
 SUIVI=$(node dist/listings.js --suivi 2>&1) || echec "suivi : $SUIVI"
 
 JOUR=$(date -u -d yesterday +%d/%m/%Y)
-SUJET="Listings du $JOUR"
+SUJET="Listing token du $JOUR"
 if grep -qE ' [1-9][0-9]* échecs|jamais relevée' <<<"$VEILLE"; then
   SUJET="[ALERTE] $SUJET : relevé incomplet"
 fi
@@ -54,7 +54,7 @@ fi
 # d'origine.
 {
   printf 'To: %s\n' "$MAIL_TO"
-  printf 'From: Releve listings <%s>\n' "$SMTP_USER"
+  printf 'From: Listing token <%s>\n' "$SMTP_USER"
   printf 'Subject: =?UTF-8?B?%s?=\n' "$(printf '%s' "$SUJET" | base64 -w0)"
   printf 'MIME-Version: 1.0\n'
   printf 'Content-Type: text/plain; charset=UTF-8\n'
