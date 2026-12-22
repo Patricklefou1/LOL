@@ -298,6 +298,9 @@ export async function releverSuivi(ch: ClickHouseClient, maintenant: number): Pr
 const SIMU_STOP = Number(process.env.SIMU_STOP ?? 0.3);
 const SIMU_JOURS = Number(process.env.SIMU_JOURS ?? 7);
 const SIMU_FRAIS = Number(process.env.SIMU_FRAIS ?? 0.006);
+// Intérêt ouvert minimal du perp pour compter le short simulé : en dessous, le
+// carnet ne permet d'engager que quelques dizaines de dollars (KOR, 0,2 M$)
+const SIMU_OI_MIN = Number(process.env.SIMU_OI_MIN ?? 500_000);
 
 interface Simulation {
   resultat: number; // rendement net du vendeur
@@ -412,6 +415,9 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
 
   const parBase = new Map<string, { t: number; prix: number; financement: number | null; oi: number }[]>();
   for (const r of releves) {
+    // Un prix nul ou négatif est un retrait de cotation ou une donnée cassée,
+    // pas un cours : il donnait -100 % et un short à +98 % (KOR)
+    if (!(Number(r.prix) > 0)) continue;
     const liste = parBase.get(r.base) ?? [];
     liste.push({ t: Number(r.t) * 1000, prix: Number(r.prix), financement: r.financement, oi: Number(r.oi) });
     parBase.set(r.base, liste);
@@ -432,6 +438,7 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
   const stats = { tous: nouvelle(), faible: nouvelle(), large: nouvelle(), perp: nouvelle() };
   const lignes: string[] = [];
   const simulations: (Simulation & { base: string })[] = [];
+  const illiquides: string[] = [];
 
   for (const e of evenements) {
     const serie = parBase.get(e.base);
@@ -489,8 +496,13 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
     // Le départ du perp n'a pas besoin du départ du token : un token suivi en
     // retard peut avoir ouvert son perp sous le relevé
     HORIZONS.forEach((j, i) => dePerp[i] !== null && stats.perp[j].brut.push(dePerp[i]!));
+    // Intérêt ouvert le plus élevé relevé depuis l'entrée : le perp a-t-il été
+    // assez liquide, à un moment, pour qu'on y prenne une vraie position ?
+    const oiMax = perpConnu ? Math.max(0, ...serie.filter((x) => x.t >= entree!.t).map((x) => Number(x.oi) || 0)) : 0;
+    const tradable = oiMax >= SIMU_OI_MIN;
     const simu = perpConnu ? simulerShort(serie, entree!) : null;
-    if (simu) simulations.push({ base: e.base, ...simu });
+    if (simu && tradable) simulations.push({ base: e.base, ...simu });
+    else if (simu) illiquides.push(e.base);
     const fmt = (x: { brut: number; net: number | null } | null) =>
       x ? `${pct(x.brut)}${x.net === null ? "" : ` (${pct(x.net)})`}` : "—";
     lignes.push(
@@ -509,7 +521,8 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
           : "") +
         (simu
           ? `\n      short simulé : ${pct(simu.resultat)} net (${simu.issue}` +
-            `, dont financement ${(simu.financement * 100).toFixed(1)} %)`
+            `, dont financement ${(simu.financement * 100).toFixed(1)} %)` +
+            (tradable ? "" : ` — NON COMPTÉ : OI max ${(oiMax / 1e6).toFixed(1)} M$, perp illiquide`)
           : tPerp === undefined
             ? "\n      pas de perp : vente à découvert impossible"
             : "") +
@@ -538,6 +551,9 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
   resume("dès le 1er perp", stats.perp);
 
   const closes = simulations.filter((x) => x.issue !== "en cours");
+  const noteIlliquides = illiquides.length
+    ? `  ${illiquides.length} écartés, perp sous ${(SIMU_OI_MIN / 1e6).toFixed(1)} M$ d'OI : ${illiquides.join(", ")}`
+    : "";
   if (simulations.length) {
     const moyenne = closes.length ? closes.reduce((t, x) => t + x.resultat, 0) / closes.length : null;
     const gagnants = closes.filter((x) => x.resultat > 0).length;
@@ -557,5 +573,6 @@ export async function rapportSuivi(ch: ClickHouseClient): Promise<void> {
       console.log(`  ${enCours.length} en cours : ${enCours.map((x) => `${x.base} ${pct(x.resultat)}`).join(", ")}`);
     }
   }
+  if (noteIlliquides) console.log(noteIlliquides);
   for (const l of lignes) console.log(l);
 }

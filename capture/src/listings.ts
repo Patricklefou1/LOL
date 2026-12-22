@@ -609,11 +609,18 @@ async function essai(): Promise<void> {
 // cex_exclus, noms CoinGecko des actions tokenisées, préfixe EQ des actions
 // tokenisées de rang 2 (EQAAPL, EQNVDA ; trois lettres au moins après EQ pour
 // épargner un token comme EQB).
+// Noms d'actions et d'ETF : « Tokenized », « bStocks », « xStock »,
+// « Inc », « Corp », « ETF », « Shares », « Trust », « Holdings »
+const NOM_ACTION =
+  "(?i)tokeni[sz]ed|bstocks|xstock|\\\\b(inc|corp|corporation|etf|shares|trust|holdings|plc|ltd)\\\\b\\\\.?$|\\\\betf\\\\b";
 export const EXCLUSION_TRADFI = `
   base NOT IN (SELECT base FROM cex_exclus FINAL)
   AND base NOT IN (SELECT symbole FROM cg_tokens
-                   WHERE match(nom, '(?i)tokeni[sz]ed|bstocks|xstock'))
-  AND NOT match(base, '^EQ[A-Z]{3,}$')`;
+                   WHERE match(nom, '${NOM_ACTION}'))
+  AND base NOT IN (SELECT symbole FROM cmc_tokens
+                   WHERE match(nom, '${NOM_ACTION}'))
+  AND NOT match(base, '^EQ[A-Z]{3,}$')
+  AND NOT match(base, 'STOCKS?$')`;
 
 // `fin` borne la fenêtre : minuit pour les rapports par jour entier, plus tard
 // pour le suivi, qui inclut les lancements du jour.
